@@ -113,7 +113,9 @@ def on_connect(client, userdata, flags, rc):
 def on_message(client, userdata, msg):
     try:
         payload = json.loads(msg.payload.decode())
-        asyncio.create_task(process_telemetry(payload))
+        # Run in new thread to avoid event loop issues
+        import threading
+        threading.Thread(target=lambda: asyncio.run(process_telemetry(payload))).start()
     except Exception as e:
         print(f"Error processing MQTT message: {e}")
 
