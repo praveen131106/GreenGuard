@@ -270,7 +270,10 @@ class BackendTester:
     def test_ai_analysis(self, device_id):
         """Test AI analysis endpoint"""
         try:
-            analysis_data = {"days": 7}
+            analysis_data = {
+                "device_id": device_id,
+                "days": 7
+            }
             
             response = self.session.post(f"{BACKEND_URL}/devices/{device_id}/ai-analysis", json=analysis_data)
             
