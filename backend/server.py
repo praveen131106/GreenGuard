@@ -303,11 +303,13 @@ async def send_command(device_id: str, command: Command):
 
 @app.get("/api/devices/{device_id}/thresholds")
 async def get_thresholds(device_id: str):
-    config = await db.thresholds.find_one({"device_id": device_id})
+    config = await db.thresholds.find_one({"device_id": device_id}, {"_id": 0})
     
     if not config:
         config = ThresholdConfig(device_id=device_id).dict()
         await db.thresholds.insert_one(config)
+        # Return the config without _id
+        config.pop("_id", None)
     
     return config
 
