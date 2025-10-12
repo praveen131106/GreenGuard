@@ -163,6 +163,7 @@ class BackendTester:
         """Test sending command to device"""
         try:
             command_data = {
+                "device_id": device_id,
                 "action": "irrigate",
                 "parameters": {"duration": 3}
             }
