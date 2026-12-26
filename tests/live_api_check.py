@@ -11,7 +11,8 @@ import sys
 from datetime import datetime
 
 # Configuration
-BACKEND_URL = "https://greenguard-iot.preview.emergentagent.com/api"
+import os
+BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8001") + "/api"
 TEST_DEVICE_ID = "ESP32_TEST_001"
 SIMULATOR_DEVICE_ID = "ESP32_SIMULATOR_001"
 

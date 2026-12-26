@@ -6,16 +6,18 @@ Simulates IoT device sending telemetry via MQTT and responding to commands
 
 import paho.mqtt.client as mqtt
 import json
+import os
 import time
 import random
 from datetime import datetime, timezone
 import threading
 
 # MQTT Configuration
-MQTT_BROKER = "broker.hivemq.com"  # Free public MQTT broker
-MQTT_PORT = 1883
-MQTT_TOPIC_TELEMETRY = "greenguard/telemetry"
-MQTT_TOPIC_COMMAND = "greenguard/command"
+MQTT_BROKER = os.environ.get("MQTT_BROKER", "broker.hivemq.com")  # Free public MQTT broker
+MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
+MQTT_TOPIC_PREFIX = os.environ.get("MQTT_TOPIC_PREFIX", "greenguard")
+MQTT_TOPIC_TELEMETRY = f"{MQTT_TOPIC_PREFIX}/telemetry"
+MQTT_TOPIC_COMMAND = f"{MQTT_TOPIC_PREFIX}/command"
 
 # Device Configuration
 DEVICE_ID = "ESP32_SIMULATOR_001"
@@ -94,6 +96,10 @@ def start_irrigation(duration):
     """Start water pump"""
     global plant_state
     
+    # Same limits as the ESP32 firmware
+    if not 1 <= duration <= 30:
+        duration = max(1, min(30, duration))
+    
     # Safety check: min 60 seconds between irrigations
     if time.time() - plant_state.last_irrigation < 60:
         print(f"[⚠️] Irrigation rejected: Too soon after last watering")
@@ -146,7 +152,7 @@ def run_simulator():
     global client, plant_state
     
     # Initialize MQTT client
-    client = mqtt.Client()
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1)
     client.on_connect = on_connect
     client.on_message = on_message
     
