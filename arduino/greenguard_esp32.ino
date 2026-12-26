@@ -35,6 +35,8 @@ const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
 const char* MQTT_BROKER = "broker.hivemq.com";  // Replace with HiveMQ Cloud if using
 const int MQTT_PORT = 1883;
 const char* MQTT_CLIENT_ID = "ESP32_001";
+// The public broker is open to everyone. Change "greenguard" to your own prefix
+// (the same one as MQTT_TOPIC_PREFIX in backend/.env) so strangers cannot run your pump.
 const char* MQTT_TOPIC_TELEMETRY = "greenguard/telemetry";
 const char* MQTT_TOPIC_COMMAND = "greenguard/command";
 
@@ -65,7 +67,7 @@ BH1750 lightMeter;
 unsigned long lastSensorRead = 0;
 unsigned long lastIrrigation = 0;
 unsigned long irrigationStartTime = 0;
-int irrigationDuration = 0;
+unsigned long irrigationDuration = 0;
 bool pumpActive = false;
 
 // Thresholds (can be updated via MQTT)
@@ -113,6 +115,11 @@ void setup() {
 // ======================== MAIN LOOP ========================
 
 void loop() {
+  // Check the pump first: reconnecting below can block for many seconds
+  if (pumpActive && (millis() - irrigationStartTime >= irrigationDuration)) {
+    stopIrrigation();
+  }
+  
   // Maintain MQTT connection
   if (!mqttClient.connected()) {
     reconnectMQTT();
@@ -159,6 +166,10 @@ void connectWiFi() {
 // ======================== MQTT FUNCTIONS ========================
 
 void reconnectMQTT() {
+  // WiFi and MQTT reconnects block loop(), so its pump timer cannot run.
+  // Switch the pump off first rather than risk overwatering.
+  stopIrrigation();
+  
   if (WiFi.status() != WL_CONNECTED) {
     connectWiFi();
     return;
@@ -194,6 +205,12 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   const char* deviceId = doc["device_id"];
   const char* action = doc["action"];
   
+  // A message without these fields would crash strcmp
+  if (deviceId == nullptr || action == nullptr) {
+    Serial.println("[❌] Command ignored: device_id or action missing");
+    return;
+  }
+  
   // Check if command is for this device
   if (strcmp(deviceId, DEVICE_ID) != 0) {
     return;
@@ -227,9 +244,8 @@ void readAndPublishSensors() {
   
   // Validate readings
   if (isnan(temperature) || isnan(humidity)) {
+    // Sent as null below: a fake 0 would look like a real reading
     Serial.println("[❌] DHT22 reading failed");
-    temperature = 0.0;
-    humidity = 0.0;
   }
   
   // Create JSON payload
@@ -237,8 +253,8 @@ void readAndPublishSensors() {
   doc["device_id"] = DEVICE_ID;
   doc["timestamp"] = millis();
   doc["soil_moisture"] = moisture;
-  doc["temperature"] = temperature;
-  doc["humidity"] = humidity;
+  if (isnan(temperature)) doc["temperature"] = nullptr; else doc["temperature"] = temperature;
+  if (isnan(humidity)) doc["humidity"] = nullptr; else doc["humidity"] = humidity;
   doc["light"] = light;
   doc["pump_status"] = pumpActive;
   
@@ -289,19 +305,24 @@ float readSoilMoisture() {
 
 void startIrrigation(int duration) {
   // Safety check
-  if ((millis() - lastIrrigation) < MIN_IRRIGATION_INTERVAL) {
+  if (lastIrrigation != 0 && (millis() - lastIrrigation) < MIN_IRRIGATION_INTERVAL) {
     Serial.println("[⚠️] Irrigation rejected: Too soon after last watering");
     return;
   }
   
-  // Limit duration
+  // Limit duration. A negative value used to become a huge unsigned number,
+  // which kept the pump running.
+  if (duration < 1) {
+    Serial.println("[⚠️] Irrigation rejected: duration must be at least 1 second");
+    return;
+  }
   if (duration > (MAX_IRRIGATION_DURATION / 1000)) {
     duration = MAX_IRRIGATION_DURATION / 1000;
   }
   
   pumpActive = true;
   irrigationStartTime = millis();
-  irrigationDuration = duration * 1000;
+  irrigationDuration = duration * 1000UL;
   lastIrrigation = millis();
   
   digitalWrite(RELAY_PIN, HIGH);

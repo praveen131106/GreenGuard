@@ -2,8 +2,6 @@
 
 <div align="center">
 
-![GreenGuard Logo](https://via.placeholder.com/150/10b981/ffffff?text=GreenGuard)
-
 **An intelligent IoT-based plant monitoring and automated irrigation system**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
@@ -172,25 +170,26 @@ ESP32 Pin Connections:
 ### Backend Installation
 
 ```bash
-cd /app/backend
+cd backend
 
 # Install dependencies
 pip install -r requirements.txt
 
-# Configure environment
-echo "EMERGENT_LLM_KEY=sk-emergent-2EdFa30315557E2952" >> .env
+# Configure environment (edit .env; the AI key is optional)
+cp .env.example .env
 
-# Start backend server (via supervisor)
-sudo supervisorctl restart backend
+# Start the API on http://localhost:8001
+uvicorn server:app --port 8001
 ```
 
 ### Frontend Installation
 
 ```bash
-cd /app/frontend
+cd frontend
 
-# Install dependencies
+# Install dependencies and point the dashboard at the API
 yarn install
+cp .env.example .env
 
 # Start development server
 yarn start
@@ -211,7 +210,7 @@ yarn start
    - Install: `PubSubClient`, `DHT sensor library`, `BH1750`, `ArduinoJson`
 
 4. **Configure and Upload**
-   - Open `/app/arduino/greenguard_esp32.ino`
+   - Open `arduino/greenguard_esp32.ino`
    - Update WiFi credentials
    - Update MQTT broker (if using HiveMQ Cloud)
    - Select Board: ESP32 Dev Module
@@ -225,15 +224,15 @@ yarn start
 
 ```bash
 # Terminal 1: Start Backend
-cd /app/backend
-sudo supervisorctl restart backend
+cd backend
+uvicorn server:app --port 8001
 
 # Terminal 2: Start Frontend
-cd /app/frontend
+cd frontend
 yarn start
 
 # Terminal 3: Run Simulator
-cd /app/backend
+cd backend
 python3 simulator.py
 ```
 
@@ -242,10 +241,10 @@ python3 simulator.py
 ```bash
 # 1. Flash ESP32 with Arduino code
 # 2. Start Backend
-sudo supervisorctl restart backend
+uvicorn server:app --port 8001
 
 # 3. Start Frontend
-cd /app/frontend
+cd frontend
 yarn start
 
 # 4. Register device in dashboard
@@ -262,7 +261,7 @@ Open your browser: `http://localhost:3000`
 
 ### 1. Backend (FastAPI)
 
-**Location**: `/app/backend/server.py`
+**Location**: `backend/server.py`
 
 **Key Features**:
 - MQTT client for device communication
@@ -288,7 +287,7 @@ POST /api/devices/{id}/ai-analysis - Get AI recommendations
 
 ### 2. Frontend (React)
 
-**Location**: `/app/frontend/src/App.js`
+**Location**: `frontend/src/App.js`
 
 **Features**:
 - Real-time sensor visualization
@@ -300,7 +299,7 @@ POST /api/devices/{id}/ai-analysis - Get AI recommendations
 
 ### 3. Python Simulator
 
-**Location**: `/app/backend/simulator.py`
+**Location**: `backend/simulator.py`
 
 **Purpose**: Simulate ESP32 device behavior for testing without hardware
 
@@ -312,7 +311,7 @@ POST /api/devices/{id}/ai-analysis - Get AI recommendations
 
 ### 4. Arduino Firmware
 
-**Location**: `/app/arduino/greenguard_esp32.ino`
+**Location**: `arduino/greenguard_esp32.ino`
 
 **Features**:
 - WiFi connectivity
@@ -369,6 +368,13 @@ Content-Type: application/json
 
 ## 🧪 Testing & Validation
 
+### Automated Tests (no hardware, database or key needed)
+
+```bash
+pip install -r backend/requirements.txt pytest
+python -m pytest tests -q
+```
+
 ### Backend Testing
 
 ```bash
@@ -390,7 +396,7 @@ curl -X POST http://localhost:8001/api/devices/TEST_001/command \
 
 ```bash
 # Run simulator
-python3 /app/backend/simulator.py
+python3 backend/simulator.py
 
 # Expected output:
 # - Connection to MQTT broker
@@ -465,6 +471,8 @@ Topics:
   - greenguard/command (subscribe)
 ```
 
+> ⚠️ This broker is open to everyone. Set your own `MQTT_TOPIC_PREFIX` in `backend/.env` and in the ESP32 sketch, or strangers can read your data and switch your pump. For real use, take a private broker.
+
 ### HiveMQ Cloud (Recommended for Production)
 
 1. Sign up at: https://www.hivemq.com/mqtt-cloud-broker/
@@ -479,11 +487,11 @@ const char* MQTT_USER = "your-username";
 const char* MQTT_PASS = "your-password";
 ```
 
-```python
-# Backend (server.py)
-MQTT_BROKER = "your-cluster.hivemq.cloud"
-MQTT_USER = "your-username"
-MQTT_PASS = "your-password"
+```bash
+# backend/.env
+MQTT_BROKER=your-cluster.hivemq.cloud
+MQTT_USERNAME=your-username
+MQTT_PASSWORD=your-password
 ```
 
 ---
@@ -530,11 +538,10 @@ Conventional plant care relies on manual observation and scheduled watering, oft
 
 ### Results
 
-- ✅ Real-time monitoring with <10s latency
-- ✅ 30% reduction in water usage (estimated)
-- ✅ 99% system uptime
-- ✅ Successful multi-device support
-- ✅ AI accuracy: 85% helpful recommendations
+- Sensor readings are published every 10 seconds and shown on the dashboard
+- Automatic watering runs when soil moisture drops below the set minimum, for at most 30 seconds and at most once a minute
+- Several devices can report to one dashboard
+- Water saving, uptime and quality of the AI advice have **not been measured yet**
 
 ---
 
@@ -547,9 +554,7 @@ MIT License - See LICENSE file for details
 ## 👨‍💻 Support
 
 For issues, questions, or contributions:
-- GitHub Issues: [Create Issue]
-- Email: support@greenguard.io
-- Documentation: [Wiki]
+Open an issue on this repository.
 
 ---
 

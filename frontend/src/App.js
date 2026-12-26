@@ -346,7 +346,7 @@ function App() {
                           <div>
                             <p className="text-red-200 text-sm">Temperature</p>
                             <p className={`text-4xl font-bold ${getTempColor(latestData.temperature)}`}>
-                              {latestData.temperature.toFixed(1)}°C
+                              {latestData.temperature == null ? 'No reading' : `${latestData.temperature.toFixed(1)}°C`}
                             </p>
                           </div>
                           <span className="text-5xl">🌡️</span>
@@ -358,7 +358,7 @@ function App() {
                           <div>
                             <p className="text-teal-200 text-sm">Humidity</p>
                             <p className="text-4xl font-bold text-white">
-                              {latestData.humidity.toFixed(1)}%
+                              {latestData.humidity == null ? 'No reading' : `${latestData.humidity.toFixed(1)}%`}
                             </p>
                           </div>
                           <span className="text-5xl">💨</span>

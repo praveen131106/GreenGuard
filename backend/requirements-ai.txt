@@ -1,0 +1,3 @@
+# Only for the AI analysis endpoint. emergentintegrations is not on PyPI:
+# follow Emergent's own instructions to install it.
+emergentintegrations==0.1.0

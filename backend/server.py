@@ -9,7 +9,6 @@ import asyncio
 import json
 from dotenv import load_dotenv
 import paho.mqtt.client as mqtt
-from emergentintegrations.llm.chat import LlmChat, UserMessage
 import uuid
 
 load_dotenv()
@@ -19,8 +18,8 @@ app = FastAPI(title="GreenGuard IoT API")
 # CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()],
+    allow_credentials=False,  # the API uses no cookies, and "*" is not valid with credentials
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -28,15 +27,19 @@ app.add_middleware(
 # MongoDB
 MONGO_URL = os.environ.get('MONGO_URL', 'mongodb://localhost:27017')
 client = AsyncIOMotorClient(MONGO_URL)
-db = client.greenguard
+db = client[os.environ.get('DB_NAME', 'greenguard')]
 
 # MQTT Configuration
-MQTT_BROKER = "broker.hivemq.com"  # Public test broker
-MQTT_PORT = 1883
-MQTT_TOPIC_TELEMETRY = "greenguard/telemetry"
-MQTT_TOPIC_COMMAND = "greenguard/command"
+MQTT_BROKER = os.environ.get("MQTT_BROKER", "broker.hivemq.com")  # Public test broker
+MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
+MQTT_USERNAME = os.environ.get("MQTT_USERNAME")
+MQTT_PASSWORD = os.environ.get("MQTT_PASSWORD")
+MQTT_TOPIC_PREFIX = os.environ.get("MQTT_TOPIC_PREFIX", "greenguard")
+MQTT_TOPIC_TELEMETRY = f"{MQTT_TOPIC_PREFIX}/telemetry"
+MQTT_TOPIC_COMMAND = f"{MQTT_TOPIC_PREFIX}/command"
 
 mqtt_client = None
+main_loop = None  # FastAPI's event loop; the database client may only be used on it
 
 # LLM for AI insights
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
@@ -73,13 +76,13 @@ class Telemetry(BaseModel):
     device_id: str
     timestamp: str
     soil_moisture: float  # 0-100%
-    temperature: float    # Celsius
-    humidity: float       # 0-100%
+    temperature: Optional[float] = None  # Celsius; None when the DHT22 read failed
+    humidity: Optional[float] = None     # 0-100%; None when the DHT22 read failed
     light: float          # Lux
     pump_status: bool = False
     
 class Command(BaseModel):
-    device_id: str
+    device_id: Optional[str] = None  # the id in the URL is the one used
     action: str  # irrigate, stop, set_threshold
     parameters: Optional[Dict[str, Any]] = None
 
@@ -113,9 +116,9 @@ def on_connect(client, userdata, flags, rc):
 def on_message(client, userdata, msg):
     try:
         payload = json.loads(msg.payload.decode())
-        # Run in new thread to avoid event loop issues
-        import threading
-        threading.Thread(target=lambda: asyncio.run(process_telemetry(payload))).start()
+        # Paho calls this from its own thread. Hand the work to FastAPI's loop: the
+        # Motor client is bound to it, and a new loop per message breaks it.
+        asyncio.run_coroutine_threadsafe(process_telemetry(payload), main_loop)
     except Exception as e:
         print(f"Error processing MQTT message: {e}")
 
@@ -126,8 +129,8 @@ async def process_telemetry(data: dict):
             device_id=data.get('device_id'),
             timestamp=datetime.now(timezone.utc).isoformat(),
             soil_moisture=data.get('soil_moisture', 0),
-            temperature=data.get('temperature', 0),
-            humidity=data.get('humidity', 0),
+            temperature=data.get('temperature'),
+            humidity=data.get('humidity'),
             light=data.get('light', 0),
             pump_status=data.get('pump_status', False)
         )
@@ -174,11 +177,11 @@ async def check_thresholds(telemetry: Telemetry):
             mqtt_client.publish(MQTT_TOPIC_COMMAND, json.dumps({
                 "device_id": telemetry.device_id,
                 "action": "irrigate",
-                "duration": 5
+                "parameters": {"duration": 5}
             }))
     
     # High temperature check
-    if telemetry.temperature > config.get('max_temp', 30):
+    if telemetry.temperature is not None and telemetry.temperature > config.get('max_temp', 30):
         alert = Alert(
             device_id=telemetry.device_id,
             alert_type="high_temp",
@@ -205,10 +208,13 @@ async def check_thresholds(telemetry: Telemetry):
 
 @app.on_event("startup")
 async def startup_event():
-    global mqtt_client
+    global mqtt_client, main_loop
+    main_loop = asyncio.get_running_loop()
     
     # Initialize MQTT
-    mqtt_client = mqtt.Client()
+    mqtt_client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1)
+    if MQTT_USERNAME:
+        mqtt_client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
     mqtt_client.on_connect = on_connect
     mqtt_client.on_message = on_message
     
@@ -349,7 +355,12 @@ async def resolve_alert(alert_id: str):
 @app.post("/api/devices/{device_id}/ai-analysis")
 async def get_ai_analysis(device_id: str, request: AIAnalysisRequest):
     """Get AI-powered plant care recommendations"""
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(status_code=503, detail="AI analysis is off: set EMERGENT_LLM_KEY in backend/.env")
     try:
+        # Imported here so the rest of the API runs without this package
+        from emergentintegrations.llm.chat import LlmChat, UserMessage
+
         # Get recent telemetry
         days_ago = datetime.now(timezone.utc) - timedelta(days=request.days)
         telemetry = await db.telemetry.find(
@@ -366,8 +377,10 @@ async def get_ai_analysis(device_id: str, request: AIAnalysisRequest):
         
         # Calculate averages
         avg_moisture = sum(t['soil_moisture'] for t in telemetry) / len(telemetry)
-        avg_temp = sum(t['temperature'] for t in telemetry) / len(telemetry)
-        avg_humidity = sum(t['humidity'] for t in telemetry) / len(telemetry)
+        temps = [t['temperature'] for t in telemetry if t.get('temperature') is not None]
+        humidities = [t['humidity'] for t in telemetry if t.get('humidity') is not None]
+        avg_temp = sum(temps) / len(temps) if temps else 0.0
+        avg_humidity = sum(humidities) / len(humidities) if humidities else 0.0
         avg_light = sum(t['light'] for t in telemetry) / len(telemetry)
         
         # Get recent alerts
@@ -424,6 +437,8 @@ Keep the response concise, practical, and easy to understand."""
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
         
+    except HTTPException:
+        raise  # keep the 404s above as 404s
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"AI analysis failed: {str(e)}")
 
